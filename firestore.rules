@@ -1,0 +1,52 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function ownsEvent(eventId) {
+      return signedIn()
+        && get(/databases/$(database)/documents/events/$(eventId)).data.createdBy == request.auth.uid;
+    }
+
+    function isEventCreator() {
+      return signedIn()
+        && request.resource.data.createdBy == request.auth.uid;
+    }
+
+    match /users/{userId} {
+      allow read: if signedIn();
+      allow create, update: if signedIn() && request.auth.uid == userId;
+      allow delete: if false;
+    }
+
+    match /events/{eventId} {
+      allow read: if resource.data.status in ['published', 'completed']
+        || (signedIn() && resource.data.createdBy == request.auth.uid);
+
+      allow create: if isEventCreator()
+        && request.resource.data.status == 'published'
+        && request.resource.data.title is string
+        && request.resource.data.title.size() >= 3
+        && request.resource.data.geo.lat is number
+        && request.resource.data.geo.lng is number
+        && request.resource.data.entryFeePaise is int
+        && request.resource.data.entryFeePaise >= 0;
+
+      allow update: if signedIn()
+        && resource.data.createdBy == request.auth.uid
+        && request.resource.data.createdBy == resource.data.createdBy;
+
+      allow delete: if false;
+
+      match /registrations/{registrationId} {
+        allow read: if signedIn()
+          && (resource.data.userId == request.auth.uid || ownsEvent(eventId));
+
+        allow create, update, delete: if false;
+      }
+    }
+  }
+}
